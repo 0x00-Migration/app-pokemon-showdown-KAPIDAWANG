@@ -1,22 +1,59 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>My App</title>
+    <title>宝可梦图鉴</title>
     <style>
       :root { color-scheme: light dark }
-      body { margin: 0; padding: 32px; font: 15px/1.5 system-ui, sans-serif; color: #1f1d26; background: #f6f5fa }
-      h1 { margin: 0 0 8px; font-size: 22px }
+      * { box-sizing: border-box }
+      body {
+        margin: 0; padding: 24px;
+        font: 15px/1.5 system-ui, "Microsoft YaHei", sans-serif;
+        color: #1f1d26; background: #f6f5fa;
+      }
+      h1 { margin: 0 0 4px; font-size: 24px }
+      .sub { margin: 0 0 20px; opacity: .65; font-size: 13px }
+      .controls { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px }
+      input, select {
+        padding: 9px 12px; border: 1px solid #c9c6d4; border-radius: 8px;
+        font: inherit; background: #fff; color: #1f1d26; min-width: 220px;
+      }
+      .count { align-self: center; opacity: .7; font-size: 13px }
+      .grid {
+        display: grid; gap: 12px;
+        grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      }
+      .card {
+        background: #fff; border: 1px solid #e2dfeb; border-radius: 12px;
+        padding: 12px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.04);
+      }
+      .card .no { opacity: .5; font-size: 12px; font-variant-numeric: tabular-nums }
+      .card .name { font-weight: 600; font-size: 16px; margin: 2px 0 8px }
+      .card .cn { opacity: .75; font-weight: 400 }
+      .tags { display: flex; gap: 6px; flex-wrap: wrap }
+      .tag { font-size: 12px; padding: 2px 9px; border-radius: 999px; color: #fff }
+      .empty { opacity: .6; padding: 40px 0; text-align: center }
       @media (prefers-color-scheme: dark) {
         body { color: #e8e6f0; background: #1f1d26 }
+        input, select { background: #2a2833; color: #e8e6f0; border-color: #45424f }
+        .card { background: #2a2833; border-color: #3a3743 }
       }
     </style>
   </head>
   <body>
-    <h1>My App</h1>
-    <p data-i18n="intro"></p>
-    <p id="status"></p>
+    <h1>宝可梦图鉴</h1>
+    <p class="sub">移植自 smogon/pokemon-showdown · 输入名称/编号搜索，或按属性筛选</p>
+
+    <div class="controls">
+      <input id="search" type="search" placeholder="搜索：皮卡丘 / Pikachu / 25" autocomplete="off" />
+      <select id="type"><option value="">全部属性</option></select>
+      <span class="count" id="count"></span>
+    </div>
+
+    <div class="grid" id="result"></div>
+
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>
