@@ -7,3 +7,4 @@ node_modules/
 
 .vm/
 .vm-download.js
+.get-sprites.js
