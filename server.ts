@@ -35,13 +35,17 @@ const HERO_SETS: Record<string, any> = {
 };
 
 function buildTeam(avatar: string): string {
-    const team = Teams.generate('gen9randombattle');
+    // 单只队伍：玩家选的角色就是全部战力，倒下即判定胜负。
+    // 个体值固定 31、努力值 0、性格中性 —— 与原版种族值 HP 公式完全一致。
     const hero = HERO_SETS[avatar] || HERO_SETS.pikachu;
-    team[0] = {
+    const mon = {
         name: hero.species, species: hero.species, gender: 'M', level: 100,
         moves: hero.moves, ability: hero.ability, item: hero.item, teraType: hero.teraType,
+        ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
+        evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+        nature: 'Serious',
     };
-    return Teams.pack(team);
+    return Teams.pack([mon]);
 }
 const WEB_DIR = existsSync(path.join(DIR, 'index.html')) ? DIR : path.join(DIR, '..', 'web');
 const SPRITE_DIR = [path.join(DIR, 'public', 'sprites'), path.join(WEB_DIR, 'sprites')].find(existsSync)

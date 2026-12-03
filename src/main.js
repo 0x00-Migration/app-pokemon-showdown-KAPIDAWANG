@@ -3,6 +3,8 @@
 import moveZh from './move-zh.js';
 import moveDesc from './move-desc.js';
 import speciesZh from './species-zh.js';
+import moveDetail from './move-detail.js';
+import moveInfo from './move-info.js';
 
 const $ = (id) => document.getElementById(id);
 const panels = { setup: $('setup'), hall: $('hall'), battle: $('battle') };
@@ -34,9 +36,31 @@ const descByKey = {};
 for (const [k, v] of Object.entries(moveDesc)) descByKey[toKey(k)] = v;
 const speciesByKey = {};
 for (const [k, v] of Object.entries(speciesZh)) speciesByKey[toKey(k)] = v;
+const detailByKey = {};
+for (const [k, v] of Object.entries(moveDetail)) detailByKey[toKey(k)] = v;
+const infoByKey = {};
+for (const [k, v] of Object.entries(moveInfo)) infoByKey[toKey(k)] = v;
 function cnMove(en) { return moveByKey[toKey(en)] || en; }
 function cnDesc(en) { return descByKey[toKey(en)] || ''; }
 function cnSpecies(en) { return speciesByKey[toKey(en)] || en; }
+
+// 详细技能介绍：中文效果说明 + 属性/分类/威力/命中/PP/优先度
+function moveDetailHtml(en) {
+  const k = toKey(en);
+  const info = infoByKey[k];
+  const detail = detailByKey[k] || cnDesc(en);
+  if (!info && !detail) return `<span class="mv-desc">—</span>`;
+  let html = `<span class="mv-desc">${escapeHtml(detail || '—')}</span>`;
+  if (info) {
+    const stats = [
+      `${info.t || '—'}系`, `${info.c || '—'}`,
+      info.p ? `威力 ${info.p}` : '',
+      `命中 ${info.a || '—'}`, `PP ${info.pp || '—'}`,
+    ].filter(Boolean).join(' · ');
+    html += `<span class="mv-stats">${escapeHtml(stats)}</span>`;
+  }
+  return html;
+}
 
 // ---- 选角色界面（只在 setup 阶段可选） ----
 let chosen = 'pikachu';
@@ -173,11 +197,11 @@ async function respond(accept) {
 }
 
 // ---- 解析引擎日志 ----
-function parseState(logs, slot) {
+function parseState(logs, slot, myName) {
   const st = {
     me: { name: '—', hp: 0, max: 0 },
     foe: { name: '—', hp: 0, max: 0 },
-    turn: null, winner: null, lines: [], damages: [],
+    turn: null, winner: null, fainted: null, lines: [], damages: [],
   };
   for (const line of logs) {
     const p = line.split('|');
@@ -192,7 +216,12 @@ function parseState(logs, slot) {
         if (hp) { t.hp = hp[0]; t.max = hp[1]; }
       }
     } else if (p[1] === 'win') {
-      st.winner = p[2] === slot ? '你赢了！ 🎉' : '对手获胜 💀';
+      // 引擎的 |win| 字段是玩家名字（不是 slot）
+      st.winner = p[2] === myName ? '🏆 游戏结束 · 你赢了！ 🎉' : '💀 游戏结束 · 对手获胜';
+    } else if (p[1] === 'faint') {
+      // 单只队伍：一方角色倒下即游戏结束
+      const who = (p[2] || '').split(':')[0];
+      st.fainted = who.slice(0, 2) === slot ? '你的角色倒下了！' : '对手角色倒下了！';
     } else if (p[1] === 'turn') {
       st.turn = p[2];
     }
@@ -214,7 +243,14 @@ function parseState(logs, slot) {
   }
   return st;
 }
-function parseHp(s) { const m = String(s).match(/(\d+)\/(\d+)/); return m ? [+m[1], +m[2]] : null; }
+// 解析引擎 HP 字符串："211/211" 或 "0 fnt"（倒下）。任何情况都不返回负数。
+function parseHp(s) {
+  const str = String(s || '');
+  const m = str.match(/^(\d+)\/(\d+)/);
+  if (m) return [Math.max(0, +m[1]), Math.max(0, +m[2])];
+  if (/\bfnt\b/i.test(str)) return [0, 0]; // 倒下 → 0 血，绝不为负
+  return null;
+}
 
 function setSprite(id, av) {
   const el = $(id);
@@ -255,7 +291,7 @@ function renderLog(lines) {
     } else if (p[0] === 'turn') {
       text = `—— 第 ${p[1]} 回合 ——`; cls = 'turn';
     } else if (p[0] === 'win') {
-      text = `${p[1] === 'p1' ? '玩家1' : '玩家2'} 获胜！`; cls = 'turn';
+      text = `🏆 ${p[1] || '玩家'} 获胜！游戏结束`; cls = 'turn';
     } else if (p[0] === 'switch') {
       text = `${cnSpecies((p[2] || '').split(',')[0])} 上场了！`;
     } else if (p[0] === 'cant') {
@@ -304,11 +340,11 @@ async function poll() {
     return;
   }
 
-  const st = parseState(r.logs, r.slot || 'p1');
+  const st = parseState(r.logs, r.slot || 'p1', r.name);
   const reqSig = r.request ? JSON.stringify(r.request) : '';
   const sig = JSON.stringify([
     r.name, r.avatar, r.foe && r.foe.name, r.foe && r.foe.avatar,
-    st.turn, st.winner, st.me, st.foe, st.lines.length, reqSig,
+    st.turn, st.winner, st.fainted, st.me, st.foe, st.lines.length, reqSig,
   ]);
   if (sig !== lastSig) {
     lastSig = sig;
@@ -320,8 +356,9 @@ async function poll() {
     renderPoke('foe', st.foe);
     $('turn').textContent = st.turn ? '回合 ' + st.turn : '准备中…';
     renderLog(st.lines);
-    $('winner').style.display = st.winner ? 'block' : 'none';
-    if (st.winner) $('winner').textContent = st.winner;
+    const over = st.winner || st.fainted;
+    $('winner').style.display = over ? 'block' : 'none';
+    if (over) $('winner').textContent = st.winner ? st.winner : `游戏结束 · ${st.fainted}`;
 
     const acts = $('actions');
     acts.innerHTML = '';
@@ -329,11 +366,11 @@ async function poll() {
     if (q && q.type === 'move') {
       $('status').textContent = st.turn ? `第 ${st.turn} 回合 · 选择招式！` : '等待对手…';
       for (const m of q.moves) {
-        const zh = cnMove(m.name), d = cnDesc(m.name);
+        const zh = cnMove(m.name);
         const b = document.createElement('button');
         b.className = 'move'; b.disabled = m.disabled;
         b.innerHTML = `<span class="mv-main"><b>${escapeHtml(zh)}</b><small>${escapeHtml(m.name)}</small></span>
-          <span class="mv-desc">${escapeHtml(d || '—')}</span>`;
+          ${moveDetailHtml(m.name)}`;
         b.onclick = () => send('move ' + m.n);
         acts.appendChild(b);
       }
