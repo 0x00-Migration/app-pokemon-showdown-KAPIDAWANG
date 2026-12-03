@@ -1,5 +1,9 @@
 // 宝可梦对战大厅 · 前端逻辑
-// 每个标签页用 sessionStorage 存自己的 playerId，开两个标签页即可对战
+// 每个标签页用 sessionStorage 存自己的 playerId，开两个窗口即可聊天/挑战/对战
+import moveZh from './move-zh.js';
+import moveDesc from './move-desc.js';
+import speciesZh from './species-zh.js';
+
 const $ = (id) => document.getElementById(id);
 const lobby = $('lobby'), battle = $('battle');
 
@@ -19,6 +23,20 @@ function avatar() {
   const a = sessionStorage.getItem('ps_avatar');
   return AVATARS.has(a) ? a : 'pikachu';
 }
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function toKey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+// 用预生成的映射表把英文招式/宝可梦名翻成中文
+const moveByKey = {};
+for (const [k, v] of Object.entries(moveZh)) moveByKey[toKey(k)] = v;
+const descByKey = {};
+for (const [k, v] of Object.entries(moveDesc)) descByKey[toKey(k)] = v;
+const speciesByKey = {};
+for (const [k, v] of Object.entries(speciesZh)) speciesByKey[toKey(k)] = v;
+function cnMove(en) { return moveByKey[toKey(en)] || en; }
+function cnDesc(en) { return descByKey[toKey(en)] || ''; }
+function cnSpecies(en) { return speciesByKey[toKey(en)] || en; }
 
 // ---- 选角色界面 ----
 let chosen = avatar();
@@ -55,24 +73,77 @@ $('join').onclick = async () => {
 };
 if (pid()) { lobby.style.display = 'none'; battle.style.display = 'block'; poll(); }
 
+// ---- 大厅：玩家列表 + 聊天 ----
+let lastLobbySig = '';
+async function pollLobby() {
+  if (!pid() || !lobby.isConnected || lobby.style.display === 'none') return;
+  const r = await fetch('/api/lobby?player=' + encodeURIComponent(pid())).then(x => x.json());
+  const sig = JSON.stringify(r);
+  if (sig !== lastLobbySig) {
+    lastLobbySig = sig;
+    const list = $('players');
+    list.innerHTML = (r.players || []).length
+      ? r.players.map(p => `<div class="plist">
+          <img src="/sprites/${escapeHtml(p.avatar)}.gif" alt="">
+          <span class="pn">${escapeHtml(p.name)}</span>
+          <button class="btn tiny blue" data-to="${escapeHtml(p.id)}" ${p.busy ? 'disabled' : ''}>挑战</button>
+        </div>`).join('')
+      : '<div style="font-size:13px;color:#888;padding:6px">还没有其他玩家，再开一个窗口进来吧</div>';
+    list.querySelectorAll('button[data-to]').forEach(b => {
+      b.onclick = () => challenge(b.dataset.to);
+    });
+    const box = $('chat');
+    box.innerHTML = (r.chat || []).map(c => `<div class="msg${c.name === '系统' ? ' sys' : ''}">
+        ${c.avatar ? `<img src="/sprites/${escapeHtml(c.avatar)}.gif" alt="">` : ''}
+        <b>${escapeHtml(c.name)}：</b>${escapeHtml(c.text)}</div>`).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+  setTimeout(pollLobby, 900);
+}
+pollLobby();
+
+$('chat-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const t = $('chat-input').value.trim();
+  if (!t) return;
+  $('chat-input').value = '';
+  await fetch('/api/chat', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ player: pid(), text: t }),
+  });
+  lastLobbySig = ''; pollLobby();
+};
+async function challenge(to) {
+  await fetch('/api/challenge', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ player: pid(), to }),
+  });
+  lastLobbySig = ''; pollLobby();
+}
+$('accept').onclick = () => respond(true);
+$('reject').onclick = () => respond(false);
+async function respond(accept) {
+  await fetch('/api/respond', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ player: pid(), accept }),
+  });
+  lastLobbySig = ''; pollLobby();
+}
+
 // ---- 解析引擎日志，拼出双方宝可梦状态 ----
 function parseState(logs, slot) {
   const st = {
     me: { name: '—', hp: 0, max: 0 },
     foe: { name: '—', hp: 0, max: 0 },
-    turn: null, winner: null, lines: [],
+    turn: null, winner: null, lines: [], damages: [],
   };
-  const species = {};
   for (const line of logs) {
     const p = line.split('|');
-    if (p[1] === 'poke') {
-      species[p[2]] = (p[3] || '').split(',')[0];
-    } else if (p[1] === 'switch' || p[1] === 'replace') {
+    if (p[1] === 'switch' || p[1] === 'replace') {
       const who = (p[2] || '').split(':')[0];
       if (/^p[12]/.test(who)) {
         const s = who.slice(0, 2);
-        const nm = (p[3] || '').split(',')[0];
-        species[s] = nm;
+        const nm = cnSpecies((p[3] || '').split(',')[0]);
         const hp = parseHp(p[4]);
         const t = s === slot ? st.me : st.foe;
         t.name = nm;
@@ -83,34 +154,29 @@ function parseState(logs, slot) {
     } else if (p[1] === 'turn') {
       st.turn = p[2];
     }
-    const side = damageSide(p);
-    if (side) {
-      const hp = parseHp(p[3] || p[4] || '');
-      if (hp) {
-        const t = side === slot ? st.me : st.foe;
+    if (p[1] === '-damage' || p[1] === '-heal' || p[1] === 'sethp') {
+      const w = (p[2] || '').split(':')[0];
+      const hp = parseHp(p[3] || '');
+      if (/^p[12]/.test(w) && hp) {
+        const t = w.slice(0, 2) === slot ? st.me : st.foe;
+        const diff = t.hp ? t.hp - hp[0] : 0;
         t.hp = hp[0]; if (!t.max) t.max = hp[1];
+        if (p[1] === '-damage' && diff > 0) {
+          st.damages.push({ side: w.slice(0, 2) === slot ? 'me' : 'foe', amount: diff });
+        }
       }
     }
     if (/^(move|-damage|-heal|switch|turn|win|faint|cant|crit|effect|weather|message)$/.test(p[1])) {
       st.lines.push(p.slice(1).join('|'));
     }
   }
-  const foeSlot = slot === 'p1' ? 'p2' : 'p1';
-  if (st.me.name === '—' && species[slot]) st.me.name = species[slot];
-  if (st.foe.name === '—' && species[foeSlot]) st.foe.name = species[foeSlot];
   return st;
 }
 function parseHp(s) { const m = String(s).match(/(\d+)\/(\d+)/); return m ? [+m[1], +m[2]] : null; }
-function damageSide(p) {
-  if (['-damage', '-heal', 'faint', 'sethp'].includes(p[1])) {
-    const w = (p[2] || '').split(':')[0];
-    if (/^p[12]/.test(w)) return w.slice(0, 2);
-  }
-  return null;
-}
+
 function setSprite(id, av) {
   const el = $(id);
-  const src = `/sprites/${av}.gif`;
+  const src = `/sprites/${av || 'pikachu'}.gif`;
   if (el.dataset.av !== av) { el.innerHTML = `<img src="${src}" alt="${av}">`; el.dataset.av = av; }
 }
 function renderPoke(prefix, t) {
@@ -121,70 +187,126 @@ function renderPoke(prefix, t) {
   fill.className = 'hpfill' + (pct <= 20 ? ' crit' : pct <= 50 ? ' warn' : '');
   $(prefix + '-hp').textContent = t.max ? t.hp + '/' + t.max : '—/—';
 }
-function escapeHtml(s) { return String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+// 头顶飘伤害数字
+function showDamage(side, amount) {
+  const el = $(side + '-float');
+  const d = document.createElement('div');
+  d.className = 'dmg-float';
+  d.textContent = '-' + amount;
+  el.appendChild(d);
+  setTimeout(() => d.remove(), 1000);
+}
+function renderLog(lines) {
+  const log = $('log');
+  log.innerHTML = lines.map(l => {
+    const p = l.split('|');
+    let cls = '', text = '';
+    if (p[0] === 'move') {
+      const raw = p[2] || '';
+      text = `${cnSpecies(p[1] || '')} 使用了 ${cnMove(raw)}！`;
+      const d = cnDesc(raw);
+      if (d) text += `（${d}）`;
+      cls = 'hl';
+    } else if (p[0] === '-damage') {
+      text = `${cnSpecies(p[1] || '')} 受到了伤害`; cls = 'dmg';
+    } else if (p[0] === 'faint') {
+      text = `${cnSpecies(p[1] || '')} 倒下了！`; cls = 'dmg';
+    } else if (p[0] === 'turn') {
+      text = `—— 第 ${p[1]} 回合 ——`; cls = 'turn';
+    } else if (p[0] === 'win') {
+      text = `${p[1] === 'p1' ? '玩家1' : '玩家2'} 获胜！`; cls = 'turn';
+    } else if (p[0] === 'switch') {
+      text = `${cnSpecies((p[2] || '').split(',')[0])} 上场了！`;
+    } else if (p[0] === 'cant') {
+      text = `${cnSpecies(p[1] || '')} 无法行动`; cls = 'dmg';
+    } else {
+      text = l.replace(/\|/g, ' ');
+    }
+    return `<div class="${cls}">${escapeHtml(text)}</div>`;
+  }).join('');
+  log.scrollTop = log.scrollHeight;
+}
 
 // 上次渲染的签名：数据没变就完全不碰 DOM，杜绝刷新闪烁
-let lastSig = '';
+let lastSig = '', lastDamageCount = 0;
 
 async function poll() {
+  if (!pid()) return;
   const r = await fetch('/api/state?player=' + encodeURIComponent(pid())).then(x => x.json());
-  if (r.error) { $('status').textContent = r.error; return; }
-  const st = parseState(r.logs, r.slot || 'p1');
+  if (r.error) { $('status').textContent = r.error; setTimeout(poll, 1500); return; }
 
-  // 用签名判断是否真的有变化
+  // 收到挑战 → 弹窗
+  $('challenge-box').style.display = r.challengeFrom ? 'block' : 'none';
+  if (r.challengeFrom) {
+    $('challenge-text').textContent = `${r.challengeFrom.name} 向你发起对战挑战！`;
+    $('challenge-avatar').src = `/sprites/${r.challengeFrom.avatar || 'pikachu'}.gif`;
+  }
+  $('challenge-sent').style.display = r.challengeTo ? 'block' : 'none';
+  if (r.challengeTo) $('challenge-sent').textContent = `已向 ${r.challengeTo.name} 发起挑战，等待对方接受…`;
+
+  if (r.matched) {
+    lobby.style.display = 'none'; battle.style.display = 'block';
+  } else {
+    battle.style.display = 'none'; lobby.style.display = 'block';
+    pollLobby();
+    if (r.challengeFrom) $('status').textContent = '收到挑战，请选择接受或拒绝';
+    else if (r.challengeTo) $('status').textContent = '等待对方接受挑战…';
+    else $('status').textContent = '在大厅等待，或向其他玩家发起挑战';
+    setTimeout(poll, 900);
+    return;
+  }
+
+  const st = parseState(r.logs, r.slot || 'p1');
   const reqSig = r.request ? JSON.stringify(r.request) : '';
   const sig = JSON.stringify([
     r.name, r.avatar, r.foe && r.foe.name, r.foe && r.foe.avatar,
-    st.turn, st.winner, st.me, st.foe, st.lines.length, reqSig, r.waiting,
+    st.turn, st.winner, st.me, st.foe, st.lines.length, reqSig,
   ]);
-  if (sig === lastSig) { setTimeout(poll, 700); return; }
-  lastSig = sig;
+  if (sig !== lastSig) {
+    lastSig = sig;
+    $('who').textContent = r.name;
+    $('foe-trainer').textContent = r.foe ? r.foe.name : '等待对手…';
+    setSprite('me-sprite', r.avatar || avatar());
+    setSprite('foe-sprite', r.foe ? r.foe.avatar : '');
+    renderPoke('me', st.me);
+    renderPoke('foe', st.foe);
+    $('turn').textContent = st.turn ? '回合 ' + st.turn : '准备中…';
+    renderLog(st.lines);
+    $('winner').style.display = st.winner ? 'block' : 'none';
+    if (st.winner) $('winner').textContent = st.winner;
 
-  // 训练家名字 + 角色图片
-  $('who').textContent = r.name;
-  $('foe-trainer').textContent = r.foe ? r.foe.name : '等待对手…';
-  setSprite('me-sprite', r.avatar || avatar());
-  setSprite('foe-sprite', r.foe ? r.foe.avatar : '');
-
-  renderPoke('me', st.me);
-  renderPoke('foe', st.foe);
-  $('turn').textContent = st.turn ? '回合 ' + st.turn : '准备中…';
-
-  const log = $('log');
-  log.innerHTML = st.lines.map(l => {
-    let cls = '';
-    if (/damage|faint/i.test(l)) cls = 'dmg';
-    else if (/turn|win/i.test(l)) cls = 'turn';
-    else if (/move/i.test(l)) cls = 'hl';
-    return `<div class="${cls}">${escapeHtml(l)}</div>`;
-  }).join('');
-  log.scrollTop = log.scrollHeight;
-
-  $('winner').style.display = st.winner ? 'block' : 'none';
-  if (st.winner) $('winner').textContent = st.winner;
-
-  const acts = $('actions');
-  acts.innerHTML = '';
-  const q = r.request;
-  if (q && q.type === 'move') {
-    $('status').textContent = st.turn ? `第 ${st.turn} 回合 · 选择招式！` : '等待对手…';
-    for (const m of q.moves) {
-      const b = document.createElement('button');
-      b.className = 'move'; b.textContent = m.name; b.disabled = m.disabled;
-      b.onclick = () => send('move ' + m.n);
-      acts.appendChild(b);
+    const acts = $('actions');
+    acts.innerHTML = '';
+    const q = r.request;
+    if (q && q.type === 'move') {
+      $('status').textContent = st.turn ? `第 ${st.turn} 回合 · 选择招式！` : '等待对手…';
+      for (const m of q.moves) {
+        const zh = cnMove(m.name), d = cnDesc(m.name);
+        const b = document.createElement('button');
+        b.className = 'move'; b.disabled = m.disabled;
+        b.innerHTML = `<span class="mv-main"><b>${escapeHtml(zh)}</b><small>${escapeHtml(m.name)}</small></span>
+          <span class="mv-desc">${escapeHtml(d || '—')}</span>`;
+        b.onclick = () => send('move ' + m.n);
+        acts.appendChild(b);
+      }
+    } else if (q && q.type === 'switch') {
+      $('status').textContent = '宝可梦倒下了，选择换上谁！';
+      for (const p of q.bench.filter(p => p.alive)) {
+        const b = document.createElement('button');
+        b.className = 'move switch-move'; b.textContent = '换上 ' + cnSpecies(p.name);
+        b.onclick = () => send('switch ' + p.n);
+        acts.appendChild(b);
+      }
+    } else {
+      $('status').textContent = st.turn ? `第 ${st.turn} 回合 · 等待双方出招…` : '对战准备中…';
     }
-  } else if (q && q.type === 'switch') {
-    $('status').textContent = '宝可梦倒下了，选择换上谁！';
-    for (const p of q.bench.filter(p => p.alive)) {
-      const b = document.createElement('button');
-      b.className = 'move switch-move'; b.textContent = '换上 ' + p.name;
-      b.onclick = () => send('switch ' + p.n);
-      acts.appendChild(b);
-    }
-  } else {
-    $('status').textContent = st.turn ? `第 ${st.turn} 回合 · 等待双方出招…` : '等待对手加入…';
   }
+  // 伤害飘字（独立于签名变化，逐条播放）
+  while (lastDamageCount < st.damages.length) {
+    const dm = st.damages[lastDamageCount++];
+    showDamage(dm.side, dm.amount);
+  }
+  if (st.damages.length < lastDamageCount) lastDamageCount = st.damages.length;
   setTimeout(poll, 700);
 }
 

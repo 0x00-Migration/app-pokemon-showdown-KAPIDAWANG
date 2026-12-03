@@ -17,17 +17,18 @@ if (!simPath) throw new Error('找不到对战引擎，请确认 upstream/dist �
 const SIM = require(simPath);
 const { BattleStream, getPlayerStreams } = SIM;
 const WEB_DIR = existsSync(path.join(DIR, 'index.html')) ? DIR : path.join(DIR, '..', 'web');
-// 角色精灵图：本地在 public/sprites，平台 build 后在 .acde/web/sprites
 const SPRITE_DIR = [path.join(DIR, 'public', 'sprites'), path.join(WEB_DIR, 'sprites')].find(existsSync)
     || path.join(WEB_DIR, 'sprites');
 
 type P = {
     id: string; name: string; avatar: string; slot: 'p1' | 'p2';
     logs: string[]; request: any; game?: Game;
+    challengeTo?: string | null; challengeFrom?: string | null;
 };
 
 const players = new Map<string, P>();
-const waiting: string[] = [];
+const lobbyChat: { name: string; avatar: string; text: string; t: number }[] = [];
+const MAX_CHAT = 100;
 
 // 把引擎给的 |request| 精简成前端能用的按钮列表
 function summarize(r: any) {
@@ -81,15 +82,6 @@ class Game {
     }
 }
 
-// 大厅：凑够两个人就开一局
-function match() {
-    while (waiting.length >= 2) {
-        const a = players.get(waiting.shift()!)!;
-        const b = players.get(waiting.shift()!)!;
-        if (!a.game && !b.game) new Game(a, b);
-    }
-}
-
 function body(req: http.IncomingMessage): Promise<any> {
     return new Promise(res => {
         let s = '';
@@ -134,32 +126,100 @@ const server = http.createServer(async (req, res) => {
                 return;
             }
         }
+
+        // ---- 进入大厅：选好名字和角色后登记 ----
         if (u.pathname === '/api/join' && req.method === 'POST') {
             const b = await body(req);
             const id = Math.random().toString(36).slice(2);
-            const avatar = /^[a-z0-9]+$/.test(String(b.avatar || '')) ? String(b.avatar) : 'pikachu';
+            const avatar = /^[a-z0-9-]+$/.test(String(b.avatar || '')) ? String(b.avatar) : 'pikachu';
             const p: P = {
                 id, name: String(b.name || '训练家').slice(0, 20), avatar,
                 slot: 'p1', logs: [], request: null,
             };
             players.set(id, p);
-            waiting.push(id);
-            match();
             json({ playerId: id, avatar });
             return;
         }
+
+        // ---- 大厅：在线玩家列表（可挑战的人） ----
+        if (u.pathname === '/api/lobby') {
+            const me = u.searchParams.get('player') || '';
+            const list = [...players.values()]
+                .filter(p => p.id !== me && !p.game)
+                .map(p => ({ id: p.id, name: p.name, avatar: p.avatar, busy: !!p.challengeTo }));
+            json({ players: list, chat: lobbyChat.slice(-MAX_CHAT) });
+            return;
+        }
+
+        // ---- 发起挑战 ----
+        if (u.pathname === '/api/challenge' && req.method === 'POST') {
+            const b = await body(req);
+            const me = players.get(String(b.player || ''));
+            const target = players.get(String(b.to || ''));
+            if (!me || !target || me === target || me.game || target.game) {
+                json({ ok: false, error: '无法发起挑战' }); return;
+            }
+            me.challengeTo = target.id;
+            target.challengeFrom = me.id;
+            lobbyChat.push({ name: '系统', avatar: '', text: `${me.name} 向 ${target.name} 发起了对战挑战！`, t: Date.now() });
+            json({ ok: true });
+            return;
+        }
+
+        // ---- 接受 / 拒绝挑战 ----
+        if (u.pathname === '/api/respond' && req.method === 'POST') {
+            const b = await body(req);
+            const me = players.get(String(b.player || ''));
+            const accept = !!b.accept;
+            if (!me || !me.challengeFrom) { json({ ok: false }); return; }
+            const foe = players.get(me.challengeFrom);
+            me.challengeFrom = null;
+            if (foe) foe.challengeTo = null;
+            if (accept && foe && !foe.game && !me.game) {
+                new Game(foe, me); // 发起者是 p1，接受者是 p2
+                lobbyChat.push({ name: '系统', avatar: '', text: `${me.name} 接受了挑战，对战开始！`, t: Date.now() });
+            } else if (foe) {
+                lobbyChat.push({ name: '系统', avatar: '', text: `${me.name} 拒绝了挑战。`, t: Date.now() });
+            }
+            json({ ok: true });
+            return;
+        }
+
+        // ---- 大厅聊天 ----
+        if (u.pathname === '/api/chat' && req.method === 'POST') {
+            const b = await body(req);
+            const me = players.get(String(b.player || ''));
+            const text = String(b.text || '').trim().slice(0, 200);
+            if (me && text) {
+                lobbyChat.push({ name: me.name, avatar: me.avatar, text, t: Date.now() });
+                if (lobbyChat.length > MAX_CHAT) lobbyChat.splice(0, lobbyChat.length - MAX_CHAT);
+            }
+            json({ ok: !!(me && text) });
+            return;
+        }
+
+        // ---- 对战状态 ----
         if (u.pathname === '/api/state') {
             const p = players.get(u.searchParams.get('player') || '');
             if (!p) { json({ error: '未找到玩家，请刷新重新进入大厅' }); return; }
             const foe = p.game ? (p.game.p1 === p ? p.game.p2 : p.game.p1) : null;
             json({
                 name: p.name, avatar: p.avatar, slot: p.slot, matched: !!p.game,
-                waiting: waiting.length,
+                challengeFrom: p.challengeFrom ? (() => {
+                    const f = players.get(p.challengeFrom!);
+                    return f ? { id: f.id, name: f.name, avatar: f.avatar } : null;
+                })() : null,
+                challengeTo: p.challengeTo ? (() => {
+                    const f = players.get(p.challengeTo!);
+                    return f ? { id: f.id, name: f.name } : null;
+                })() : null,
                 foe: foe ? { name: foe.name, avatar: foe.avatar } : null,
                 logs: p.logs.slice(-300), request: summarize(p.request),
             });
             return;
         }
+
+        // ---- 出招 / 换人 ----
         if (u.pathname === '/api/move' && req.method === 'POST') {
             const b = await body(req);
             const p = players.get(String(b.player || ''));
