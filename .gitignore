@@ -4,3 +4,6 @@ node_modules/
 .qemu-parts/
 .qemu-setup.exe
 .dl-qemu.js
+
+.vm/
+.vm-download.js
