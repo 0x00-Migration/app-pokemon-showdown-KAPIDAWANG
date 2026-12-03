@@ -18,11 +18,11 @@ const ROSTER = [
 ];
 const AVATARS = new Set(ROSTER.map(m => m.id));
 
-function pid() { return sessionStorage.getItem('ps_player'); }
-function avatar() {
-  const a = sessionStorage.getItem('ps_avatar');
-  return AVATARS.has(a) ? a : 'pikachu';
-}
+// 身份只存在内存里：即使"复制标签页"也不会和另一个窗口共用同一个玩家。
+// 这样两个窗口才能真正作为两个人进入大厅。
+let myId = null;
+function pid() { return myId; }
+function pikachuOr(a) { return AVATARS.has(a) ? a : 'pikachu'; }
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -39,7 +39,7 @@ function cnDesc(en) { return descByKey[toKey(en)] || ''; }
 function cnSpecies(en) { return speciesByKey[toKey(en)] || en; }
 
 // ---- 选角色界面 ----
-let chosen = avatar();
+let chosen = 'pikachu';
 function buildRoster() {
   const box = $('roster');
   box.innerHTML = '';
@@ -49,7 +49,6 @@ function buildRoster() {
     d.innerHTML = `<img src="/sprites/${m.id}.gif" alt="${m.name}"><div class="nm">${m.name}</div>`;
     d.onclick = () => {
       chosen = m.id;
-      sessionStorage.setItem('ps_avatar', chosen);
       box.querySelectorAll('.mon').forEach(el => el.classList.remove('sel'));
       d.classList.add('sel');
       $('sel-hint').textContent = '已选择：' + m.name;
@@ -62,16 +61,36 @@ buildRoster();
 
 $('join').onclick = async () => {
   const name = $('name').value.trim() || '训练家';
+  // 已在游戏中的话，先退出旧身份，再进大厅（保证一个窗口同时只有一位玩家）
+  if (myId) await fetch('/api/leave', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ player: myId }),
+  }).catch(() => {});
   const r = await fetch('/api/join', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, avatar: chosen }),
   }).then(x => x.json());
-  sessionStorage.setItem('ps_player', r.playerId);
+  myId = r.playerId;
+  lastSig = ''; lastDamageCount = 0; lastLobbySig = '';
   lobby.style.display = 'none';
   battle.style.display = 'block';
   poll();
 };
-if (pid()) { lobby.style.display = 'none'; battle.style.display = 'block'; poll(); }
+
+// ---- 退出大厅：回到选人界面 ----
+$('leave').onclick = async () => {
+  if (myId) await fetch('/api/leave', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ player: myId }),
+  }).catch(() => {});
+  myId = null;
+  lastSig = ''; lastDamageCount = 0; lastLobbySig = '';
+  battle.style.display = 'none';
+  lobby.style.display = 'block';
+  const tip = $('lobby-tip');
+  if (tip) { tip.textContent = '💡 再开一个新窗口用别的名字进入 → 在列表里点「挑战」→ 对方接受 → 开打！'; tip.style.color = ''; }
+  $('status').textContent = '已退出大厅';
+};
 
 // ---- 大厅：玩家列表 + 聊天 ----
 let lastLobbySig = '';
@@ -232,7 +251,7 @@ let lastSig = '', lastDamageCount = 0;
 
 // 玩家身份失效（多半是服务器重启了）→ 清掉旧身份，退回大厅重新进入
 function returnToLobby(msg) {
-  sessionStorage.removeItem('ps_player');
+  myId = null;
   lastSig = ''; lastDamageCount = 0; lastLobbySig = '';
   battle.style.display = 'none';
   lobby.style.display = 'block';
@@ -277,7 +296,7 @@ async function poll() {
     lastSig = sig;
     $('who').textContent = r.name;
     $('foe-trainer').textContent = r.foe ? r.foe.name : '等待对手…';
-    setSprite('me-sprite', r.avatar || avatar());
+    setSprite('me-sprite', r.avatar || chosen);
     setSprite('foe-sprite', r.foe ? r.foe.avatar : '');
     renderPoke('me', st.me);
     renderPoke('foe', st.foe);

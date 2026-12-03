@@ -33,18 +33,17 @@ const MAX_CHAT = 100;
 // 把引擎给的 |request| 精简成前端能用的按钮列表
 function summarize(r: any) {
     if (!r) return null;
+    // 引擎用 forceSwitch 表示"强制换人"；部分版本也有 requestType:'switch'
+    const forceSwitch = !!(r.forceSwitch && r.forceSwitch.some(Boolean));
+    const type = (forceSwitch || r.requestType === 'switch') ? 'switch' : 'move';
     const moves = (((r.active && r.active[0] && r.active[0].moves) || []).map((m: any, i: number) => ({
         n: i + 1, name: m.move, disabled: !!m.disabled,
     })));
-    return {
-        type: r.requestType || 'move',
-        moves,
-        bench: r.requestType === 'switch'
-            ? ((r.side && r.side.pokemon || []).map((p: any, i: number) => ({
-                n: i + 1, name: p.ident, alive: p.condition !== '0 fnt',
-            })))
-            : [],
-    };
+    // 候选换上场的宝可梦：未倒下且不是当前在场；n 用原始下标，匹配 "switch N"
+    const bench = ((r.side && r.side.pokemon) || []).map((p: any, i: number) => ({
+        n: i + 1, name: p.ident, alive: p.condition !== '0 fnt' && !p.active,
+    }));
+    return { type, moves, bench };
 }
 
 // 一局对战：两个玩家 + 一个引擎流
@@ -195,6 +194,20 @@ const server = http.createServer(async (req, res) => {
                 if (lobbyChat.length > MAX_CHAT) lobbyChat.splice(0, lobbyChat.length - MAX_CHAT);
             }
             json({ ok: !!(me && text) });
+            return;
+        }
+
+        // ---- 退出大厅/对战：清除该玩家的身份 ----
+        if (u.pathname === '/api/leave' && req.method === 'POST') {
+            const b = await body(req);
+            const p = players.get(String(b.player || ''));
+            if (p) {
+                // 清理挑战关系
+                if (p.challengeTo) { const f = players.get(p.challengeTo); if (f) f.challengeFrom = null; }
+                if (p.challengeFrom) { const f = players.get(p.challengeFrom); if (f) f.challengeTo = null; }
+                players.delete(p.id);
+            }
+            json({ ok: !!p });
             return;
         }
 
