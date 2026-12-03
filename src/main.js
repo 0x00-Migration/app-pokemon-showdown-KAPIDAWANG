@@ -230,10 +230,21 @@ function renderLog(lines) {
 // 上次渲染的签名：数据没变就完全不碰 DOM，杜绝刷新闪烁
 let lastSig = '', lastDamageCount = 0;
 
+// 玩家身份失效（多半是服务器重启了）→ 清掉旧身份，退回大厅重新进入
+function returnToLobby(msg) {
+  sessionStorage.removeItem('ps_player');
+  lastSig = ''; lastDamageCount = 0; lastLobbySig = '';
+  battle.style.display = 'none';
+  lobby.style.display = 'block';
+  $('status').textContent = msg || '请重新进入大厅';
+  const tip = $('lobby-tip');
+  if (tip) { tip.textContent = '⚠ ' + (msg || '服务器已重启，请重新输入名字进入大厅'); tip.style.color = '#c41717'; }
+}
+
 async function poll() {
   if (!pid()) return;
   const r = await fetch('/api/state?player=' + encodeURIComponent(pid())).then(x => x.json());
-  if (r.error) { $('status').textContent = r.error; setTimeout(poll, 1500); return; }
+  if (r.error) { returnToLobby('服务器已重启，请重新进入大厅'); return; }
 
   // 收到挑战 → 弹窗
   $('challenge-box').style.display = r.challengeFrom ? 'block' : 'none';
