@@ -3,29 +3,142 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>宝可梦对战大厅</title>
+<title>宝可梦对战 · Pokémon Battle</title>
 <style>
-  body { font-family: system-ui, sans-serif; background:#f4f6fb; color:#222; margin:0; padding:20px; }
-  h1 { font-size:22px; }
-  .card { background:#fff; border-radius:12px; padding:16px; box-shadow:0 2px 8px #0001; margin-bottom:12px; }
-  input, button { font-size:15px; padding:8px 12px; border-radius:8px; border:1px solid #ccd; }
-  button { background:#4a6cf7; color:#fff; border:0; cursor:pointer; margin:2px; }
-  button:disabled { background:#aab; }
-  #log { font-family: ui-monospace, monospace; font-size:13px; line-height:1.5; white-space:pre-wrap; max-height:50vh; overflow:auto; }
-  .muted { color:#667; }
+:root{
+  --red:#e02e2e; --blue:#2455c8; --gold:#ffcf1a; --ink:#23233a;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  min-height:100vh;font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;color:var(--ink);
+  background:
+    radial-gradient(circle at 50% 0%,rgba(255,255,255,.35),transparent 55%),
+    linear-gradient(160deg,#ffd94a 0%,#f08a24 22%,#e02e2e 60%,#8d1212 100%);
+  background-attachment:fixed;overflow-x:hidden;
+}
+.bg-ball{position:fixed;border-radius:50%;opacity:.12;pointer-events:none;z-index:0;
+  background:linear-gradient(#fff 0 48%,#23233a 48% 52%,#e02e2e 52% 100%);
+  border:6px solid rgba(255,255,255,.7)}
+.bg-ball::after{content:"";position:absolute;left:50%;top:50%;width:26%;height:26%;
+  transform:translate(-50%,-50%);border-radius:50%;background:#fff;border:4px solid #23233a}
+.bg-ball.b1{width:280px;height:280px;top:-90px;left:-90px}
+.bg-ball.b2{width:200px;height:200px;bottom:-70px;right:-60px;transform:rotate(35deg)}
+.wrap{position:relative;z-index:1;max-width:780px;margin:0 auto;padding:18px 14px 40px}
+header{text-align:center;margin-bottom:16px}
+.brand{display:inline-flex;align-items:center;gap:12px;
+  background:linear-gradient(#ff4b4b,#c41717);border:3px solid #fff;border-radius:16px;
+  box-shadow:0 6px 0 #7d0f0f,0 10px 22px #0005;padding:10px 22px;color:#fff}
+.brand b{font-size:26px;letter-spacing:1px;text-shadow:0 2px 0 #7d0f0f,0 0 8px #ffcf1a}
+.brand .ball{width:34px;height:34px;border-radius:50%;flex:none;
+  background:linear-gradient(#fff 0 46%,#23233a 46% 54%,#fff 54% 100%);
+  border:3px solid #23233a;position:relative}
+.brand .ball::after{content:"";position:absolute;left:50%;top:50%;width:12px;height:12px;
+  transform:translate(-50%,-50%);border-radius:50%;background:#fff;border:3px solid #23233a}
+.card{background:rgba(255,253,244,.96);border:3px solid #fff;border-radius:18px;
+  box-shadow:0 6px 0 #0003,0 12px 26px #0004;padding:18px;margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:18px;color:#122c6b}
+.lobby-title{font-size:15px;color:#555;margin:0 0 10px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input[type=text]{flex:1;min-width:180px;font-size:16px;padding:10px 14px;border-radius:10px;
+  border:2px solid #bbb;background:#fff;outline:none}
+input[type=text]:focus{border-color:#2455c8;box-shadow:0 0 0 3px #2455c833}
+.btn{font-family:inherit;font-size:16px;font-weight:bold;cursor:pointer;border:none;border-radius:10px;
+  padding:11px 20px;background:linear-gradient(#ffd94a,#f0a500);color:#5a3a00;
+  box-shadow:0 4px 0 #b37700;transition:transform .08s,box-shadow .08s}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #b37700}
+.btn.blue{background:linear-gradient(#5b9bff,#2455c8);color:#fff;box-shadow:0 4px 0 #12357f}
+.btn:disabled{filter:grayscale(.7);cursor:not-allowed;box-shadow:none;opacity:.6}
+.tip{margin-top:10px;font-size:13px;color:#777}
+.arena{background:linear-gradient(180deg,#8fd3ff 0%,#d9f0ff 45%,#bfe8a0 46%,#8fc96b 100%);
+  border-radius:14px;border:3px solid #fff;padding:14px;position:relative;overflow:hidden}
+.turn-badge{position:absolute;top:10px;right:12px;background:#23233a;color:#ffcf1a;
+  font-size:13px;font-weight:bold;padding:5px 12px;border-radius:20px;z-index:2}
+.pkmn{display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.9);
+  border:2px solid #fff;border-radius:12px;padding:10px 12px;margin:8px 0;box-shadow:0 3px 8px #0002}
+.pkmn.foe{margin-top:34px}
+.sprite{width:54px;height:54px;flex:none;border-radius:12px;
+  background:radial-gradient(circle at 35% 30%,#fff,#ffd94a 60%,#f0a500);border:2px solid #fff;
+  display:flex;align-items:center;justify-content:center;font-size:30px;box-shadow:0 2px 6px #0003}
+.pkmn.me .sprite{background:radial-gradient(circle at 35% 30%,#fff,#8fd3ff 60%,#4a90e2)}
+.info{flex:1;min-width:0}
+.name{font-weight:bold;font-size:16px;color:#23233a}
+.name small{font-weight:normal;color:#777;font-size:12px;margin-left:6px}
+.hp-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.hp-row .tag{font-size:11px;font-weight:bold;color:#555;width:18px}
+.hpbar{flex:1;height:13px;background:#333;border-radius:8px;overflow:hidden;
+  border:2px solid #fff;box-shadow:inset 0 1px 3px #0006}
+.hpfill{height:100%;width:100%;border-radius:6px;transition:width .35s ease;
+  background:linear-gradient(#5ce65c,#1f9e1f)}
+.hpfill.warn{background:linear-gradient(#ffe14d,#e0a500)}
+.hpfill.crit{background:linear-gradient(#ff6b6b,#c41717)}
+.hp-num{font-size:12px;font-weight:bold;color:#444;min-width:56px;text-align:right}
+.winner{text-align:center;font-size:22px;font-weight:bold;color:#c41717;
+  background:#fff3c4;border:3px solid #ffcf1a;border-radius:12px;padding:10px;margin:10px 0}
+.moves-hint{font-size:14px;font-weight:bold;color:#8d1212;margin:14px 0 8px}
+.moves{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.move{font-family:inherit;font-size:15px;font-weight:bold;text-align:left;cursor:pointer;
+  background:linear-gradient(#fff,#ffecb3);border:3px solid #e0a500;border-radius:12px;
+  padding:12px 14px;color:#5a3a00;box-shadow:0 4px 0 #b37700;display:flex;align-items:center;
+  gap:8px;transition:transform .08s}
+.move::before{content:"✦";color:#e0a500;font-size:18px}
+.move:active{transform:translateY(3px)}
+.move:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.switch-move{background:linear-gradient(#fff,#d9ecff);border-color:#4a90e2;color:#12357f;
+  box-shadow:0 4px 0 #2f6bb5}
+.switch-move::before{content:"↻";color:#4a90e2}
+.log{background:#1b1b2f;color:#eaeaea;border-radius:12px;padding:12px 14px;
+  font-family:ui-monospace,Consolas,monospace;font-size:12.5px;line-height:1.55;
+  max-height:170px;overflow:auto;border:3px solid #333}
+.log .hl{color:#ffcf1a}.log .dmg{color:#ff8080}.log .turn{color:#7fd3ff}
+.muted{color:#667;font-size:13px}
+footer{text-align:center;color:#fff9;font-size:12px;margin-top:18px}
 </style>
 </head>
 <body>
-<h1>⚔️ 宝可梦对战大厅 <span class="muted">（原版引擎 gen9randombattle）</span></h1>
+<div class="bg-ball b1"></div><div class="bg-ball b2"></div>
+<div class="wrap">
+<header><div class="brand"><span class="ball"></span><b>宝可梦对战</b></div></header>
+
 <div class="card" id="lobby">
-  <label>你的训练家名字：<input id="name" value="小智" maxlength="20"></label>
-  <button id="join">进入大厅匹配</button>
-  <div class="muted">再开一个新标签页，用另一个名字进入，即可自动匹配开战。</div>
+  <h2>🎮 训练家登录</h2>
+  <p class="lobby-title">输入你的名字，进入对战大厅自动匹配对手！</p>
+  <div class="row">
+    <input type="text" id="name" value="小智" maxlength="20" placeholder="训练家名字">
+    <button class="btn blue" id="join">进入大厅 ⚔</button>
+  </div>
+  <p class="tip">💡 再开一个新标签页用别的名字进入，就会匹配成一局对战。</p>
 </div>
+
 <div class="card" id="battle" style="display:none">
-  <div>玩家：<b id="who"></b> <span id="status" class="muted"></span></div>
-  <div id="actions"></div>
-  <div id="log"></div>
+  <div id="winner" class="winner" style="display:none"></div>
+  <div class="arena">
+    <div class="turn-badge" id="turn">回合 —</div>
+    <div class="pkmn foe">
+      <div class="sprite" id="foe-sprite">❓</div>
+      <div class="info">
+        <div class="name" id="foe-name">等待对手…</div>
+        <div class="hp-row"><span class="tag">HP</span>
+          <div class="hpbar"><div class="hpfill" id="foe-hpfill"></div></div>
+          <span class="hp-num" id="foe-hp">—/—</span></div>
+      </div>
+    </div>
+    <div class="pkmn me">
+      <div class="sprite" id="me-sprite">❓</div>
+      <div class="info">
+        <div class="name" id="me-name"><span id="who">我</span><small>训练家</small></div>
+        <div class="hp-row"><span class="tag">HP</span>
+          <div class="hpbar"><div class="hpfill" id="me-hpfill"></div></div>
+          <span class="hp-num" id="me-hp">—/—</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="moves-hint" id="status">选择招式！</div>
+  <div class="moves" id="actions"></div>
+  <h2 style="margin:16px 0 8px;font-size:15px">📜 战斗记录</h2>
+  <div class="log" id="log"></div>
+</div>
+<footer>基于 smogon/pokemon-showdown 原版引擎 · gen9 随机对战</footer>
 </div>
 <script type="module" src="./src/main.js"></script>
 </body>

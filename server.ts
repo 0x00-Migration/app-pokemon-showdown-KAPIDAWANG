@@ -144,7 +144,7 @@ const server = http.createServer(async (req, res) => {
             const p = players.get(u.searchParams.get('player') || '');
             if (!p) { json({ error: '未找到玩家，请刷新重新进入大厅' }); return; }
             json({
-                name: p.name, matched: !!p.game, waiting: waiting.length,
+                name: p.name, slot: p.slot, matched: !!p.game, waiting: waiting.length,
                 logs: p.logs.slice(-300), request: summarize(p.request),
             });
             return;
