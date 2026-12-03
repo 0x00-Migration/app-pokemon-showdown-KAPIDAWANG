@@ -131,6 +131,16 @@ const server = http.createServer(async (req, res) => {
             const b = await body(req);
             const id = Math.random().toString(36).slice(2);
             const avatar = /^[a-z0-9-]+$/.test(String(b.avatar || '')) ? String(b.avatar) : 'pikachu';
+            // 替换旧身份：刷新/复制标签页时不留下幽灵玩家
+            const replace = String(b.replace || '');
+            if (replace) {
+                const old = players.get(replace);
+                if (old) {
+                    if (old.challengeTo) { const f = players.get(old.challengeTo); if (f) f.challengeFrom = null; }
+                    if (old.challengeFrom) { const f = players.get(old.challengeFrom); if (f) f.challengeTo = null; }
+                    players.delete(replace);
+                }
+            }
             const p: P = {
                 id, name: String(b.name || '训练家').slice(0, 20), avatar,
                 slot: 'p1', logs: [], request: null,

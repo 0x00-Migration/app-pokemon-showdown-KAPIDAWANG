@@ -124,17 +124,23 @@ footer{text-align:center;color:#fff9;font-size:12px;margin-top:18px}
 <div class="wrap">
 <header><div class="brand"><span class="ball"></span><b>宝可梦对战</b></div></header>
 
-<div class="card" id="lobby">
+<div class="card" id="setup">
   <h2>🎮 选择你的训练家与伙伴</h2>
   <p class="lobby-title">输入名字，挑一只宝可梦作为你的出战伙伴！</p>
   <div class="row">
     <input type="text" id="name" value="小智" maxlength="20" placeholder="训练家名字">
     <button class="btn blue" id="join">进入大厅 ⚔</button>
-    <button class="btn" id="leave" style="background:linear-gradient(#eee,#ccc);color:#555;box-shadow:0 4px 0 #999">退出大厅</button>
   </div>
   <div class="roster" id="roster"></div>
   <div class="sel-hint" id="sel-hint">已选择：皮卡丘</div>
+</div>
 
+<div class="card" id="hall" style="display:none">
+  <h2>🏟 对战大厅</h2>
+  <div class="row" style="margin-bottom:10px">
+    <span id="hall-who" style="font-weight:bold;color:#122c6b;flex:1"></span>
+    <button class="btn" id="leave" style="background:linear-gradient(#eee,#ccc);color:#555;box-shadow:0 4px 0 #999">退出大厅</button>
+  </div>
   <div class="challenge-box" id="challenge-box" style="display:none">
     <img id="challenge-avatar" src="/sprites/pikachu.gif" alt="">
     <div style="flex:1"><b id="challenge-text">向你发起挑战！</b></div>
@@ -146,7 +152,7 @@ footer{text-align:center;color:#fff9;font-size:12px;margin-top:18px}
   <div class="lobby-grid">
     <div class="subcard">
       <h3>👥 在线玩家</h3>
-      <div class="plist" id="players"><div class="plist-empty">还没有其他玩家，再开一个窗口进来吧</div></div>
+      <div class="plist" id="players"><div class="plist-empty">还没有其他玩家，请耐心等待</div></div>
     </div>
     <div class="subcard">
       <h3>💬 大厅聊天室</h3>
@@ -157,7 +163,7 @@ footer{text-align:center;color:#fff9;font-size:12px;margin-top:18px}
       </form>
     </div>
   </div>
-  <p class="tip" id="lobby-tip">💡 再开一个新窗口用别的名字进入 → 在列表里点「挑战」→ 对方接受 → 开打！</p>
+  <p class="tip">💡 再开一个新窗口用别的名字进入 → 在列表里点「挑战」→ 对方接受 → 开打！</p>
 </div>
 
 <div class="card" id="battle" style="display:none">

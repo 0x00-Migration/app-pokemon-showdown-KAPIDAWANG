@@ -1,11 +1,14 @@
-// 宝可梦对战大厅 · 前端逻辑
-// 每个标签页用 sessionStorage 存自己的 playerId，开两个窗口即可聊天/挑战/对战
+// 宝可梦对战 · 前端逻辑
+// 三个界面：setup(选角色) → hall(大厅) → battle(对战)
 import moveZh from './move-zh.js';
 import moveDesc from './move-desc.js';
 import speciesZh from './species-zh.js';
 
 const $ = (id) => document.getElementById(id);
-const lobby = $('lobby'), battle = $('battle');
+const panels = { setup: $('setup'), hall: $('hall'), battle: $('battle') };
+function showPanel(name) {
+  for (const k in panels) panels[k].style.display = (k === name ? 'block' : 'none');
+}
 
 // 可选角色（图片在 public/sprites/）
 const ROSTER = [
@@ -18,16 +21,13 @@ const ROSTER = [
 ];
 const AVATARS = new Set(ROSTER.map(m => m.id));
 
-// 身份只存在内存里：即使"复制标签页"也不会和另一个窗口共用同一个玩家。
-// 这样两个窗口才能真正作为两个人进入大厅。
+// 身份存在内存里；sessionStorage 只记"上次是谁"，用于刷新后自动回到大厅
 let myId = null;
 function pid() { return myId; }
-function pikachuOr(a) { return AVATARS.has(a) ? a : 'pikachu'; }
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 function toKey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
-// 用预生成的映射表把英文招式/宝可梦名翻成中文
 const moveByKey = {};
 for (const [k, v] of Object.entries(moveZh)) moveByKey[toKey(k)] = v;
 const descByKey = {};
@@ -38,7 +38,7 @@ function cnMove(en) { return moveByKey[toKey(en)] || en; }
 function cnDesc(en) { return descByKey[toKey(en)] || ''; }
 function cnSpecies(en) { return speciesByKey[toKey(en)] || en; }
 
-// ---- 选角色界面 ----
+// ---- 选角色界面（只在 setup 阶段可选） ----
 let chosen = 'pikachu';
 function buildRoster() {
   const box = $('roster');
@@ -59,55 +59,76 @@ function buildRoster() {
 }
 buildRoster();
 
-$('join').onclick = async () => {
-  const name = $('name').value.trim() || '训练家';
-  // 已在游戏中的话，先退出旧身份，再进大厅（保证一个窗口同时只有一位玩家）
-  if (myId) await fetch('/api/leave', {
+const ID_KEY = 'ps_identity';
+function saveIdentity(name, avatar, id) {
+  sessionStorage.setItem(ID_KEY, JSON.stringify({ id, name, avatar }));
+}
+function clearIdentity() { sessionStorage.removeItem(ID_KEY); }
+
+// ---- 进入大厅（一个窗口只有一位玩家，重复进入会替换旧身份） ----
+async function enterLobby(name, avatar, replace) {
+  if (replace) await fetch('/api/leave', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ player: myId }),
+    body: JSON.stringify({ player: replace }),
   }).catch(() => {});
   const r = await fetch('/api/join', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, avatar: chosen }),
+    body: JSON.stringify({ name, avatar, replace }),
   }).then(x => x.json());
   myId = r.playerId;
+  saveIdentity(name, avatar, r.playerId);
   lastSig = ''; lastDamageCount = 0; lastLobbySig = '';
-  lobby.style.display = 'none';
-  battle.style.display = 'block';
+  $('hall-who').textContent = `${name}（${(ROSTER.find(m => m.id === avatar) || {}).name || avatar}）`;
+  showPanel('hall');
   poll();
+}
+
+$('join').onclick = async () => {
+  const name = $('name').value.trim() || '训练家';
+  await enterLobby(name, chosen, myId);
 };
 
-// ---- 退出大厅：回到选人界面 ----
+// ---- 退出大厅：回到选角色界面 ----
 $('leave').onclick = async () => {
   if (myId) await fetch('/api/leave', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ player: myId }),
   }).catch(() => {});
   myId = null;
+  clearIdentity();
   lastSig = ''; lastDamageCount = 0; lastLobbySig = '';
-  battle.style.display = 'none';
-  lobby.style.display = 'block';
-  const tip = $('lobby-tip');
-  if (tip) { tip.textContent = '💡 再开一个新窗口用别的名字进入 → 在列表里点「挑战」→ 对方接受 → 开打！'; tip.style.color = ''; }
-  $('status').textContent = '已退出大厅';
+  showPanel('setup');
 };
+
+// ---- 刷新后自动回到大厅（替换掉服务器上的旧幽灵身份） ----
+(async () => {
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(ID_KEY) || 'null'); } catch { }
+  if (saved && saved.name) {
+    const av = AVATARS.has(saved.avatar) ? saved.avatar : 'pikachu';
+    chosen = av;
+    await enterLobby(saved.name, av, saved.id);
+  } else {
+    showPanel('setup');
+  }
+})();
 
 // ---- 大厅：玩家列表 + 聊天 ----
 let lastLobbySig = '';
 async function pollLobby() {
-  if (!pid() || !lobby.isConnected || lobby.style.display === 'none') return;
+  if (!pid() || panels.hall.style.display === 'none') return;
   const r = await fetch('/api/lobby?player=' + encodeURIComponent(pid())).then(x => x.json());
   const sig = JSON.stringify(r);
   if (sig !== lastLobbySig) {
     lastLobbySig = sig;
     const list = $('players');
     list.innerHTML = (r.players || []).length
-      ? r.players.map(p => `<div class="plist">
+      ? r.players.map(p => `<div class="plist-row">
           <img src="/sprites/${escapeHtml(p.avatar)}.gif" alt="">
           <span class="pn">${escapeHtml(p.name)}</span>
           <button class="btn tiny blue" data-to="${escapeHtml(p.id)}" ${p.busy ? 'disabled' : ''}>挑战</button>
         </div>`).join('')
-      : '<div style="font-size:13px;color:#888;padding:6px">还没有其他玩家，再开一个窗口进来吧</div>';
+      : '<div class="plist-empty">还没有其他玩家，请耐心等待</div>';
     list.querySelectorAll('button[data-to]').forEach(b => {
       b.onclick = () => challenge(b.dataset.to);
     });
@@ -149,7 +170,7 @@ async function respond(accept) {
   lastLobbySig = ''; pollLobby();
 }
 
-// ---- 解析引擎日志，拼出双方宝可梦状态 ----
+// ---- 解析引擎日志 ----
 function parseState(logs, slot) {
   const st = {
     me: { name: '—', hp: 0, max: 0 },
@@ -206,7 +227,6 @@ function renderPoke(prefix, t) {
   fill.className = 'hpfill' + (pct <= 20 ? ' crit' : pct <= 50 ? ' warn' : '');
   $(prefix + '-hp').textContent = t.max ? t.hp + '/' + t.max : '—/—';
 }
-// 头顶飘伤害数字
 function showDamage(side, amount) {
   const el = $(side + '-float');
   const d = document.createElement('div');
@@ -246,18 +266,14 @@ function renderLog(lines) {
   log.scrollTop = log.scrollHeight;
 }
 
-// 上次渲染的签名：数据没变就完全不碰 DOM，杜绝刷新闪烁
 let lastSig = '', lastDamageCount = 0;
 
-// 玩家身份失效（多半是服务器重启了）→ 清掉旧身份，退回大厅重新进入
 function returnToLobby(msg) {
-  myId = null;
+  myId = null; clearIdentity();
   lastSig = ''; lastDamageCount = 0; lastLobbySig = '';
-  battle.style.display = 'none';
-  lobby.style.display = 'block';
-  $('status').textContent = msg || '请重新进入大厅';
-  const tip = $('lobby-tip');
-  if (tip) { tip.textContent = '⚠ ' + (msg || '服务器已重启，请重新输入名字进入大厅'); tip.style.color = '#c41717'; }
+  showPanel('setup');
+  $('name').value = '';
+  alert(msg || '请重新进入大厅');
 }
 
 async function poll() {
@@ -265,7 +281,6 @@ async function poll() {
   const r = await fetch('/api/state?player=' + encodeURIComponent(pid())).then(x => x.json());
   if (r.error) { returnToLobby('服务器已重启，请重新进入大厅'); return; }
 
-  // 收到挑战 → 弹窗
   $('challenge-box').style.display = r.challengeFrom ? 'block' : 'none';
   if (r.challengeFrom) {
     $('challenge-text').textContent = `${r.challengeFrom.name} 向你发起对战挑战！`;
@@ -275,13 +290,10 @@ async function poll() {
   if (r.challengeTo) $('challenge-sent').textContent = `已向 ${r.challengeTo.name} 发起挑战，等待对方接受…`;
 
   if (r.matched) {
-    lobby.style.display = 'none'; battle.style.display = 'block';
+    showPanel('battle');
   } else {
-    battle.style.display = 'none'; lobby.style.display = 'block';
+    showPanel('hall');
     pollLobby();
-    if (r.challengeFrom) $('status').textContent = '收到挑战，请选择接受或拒绝';
-    else if (r.challengeTo) $('status').textContent = '等待对方接受挑战…';
-    else $('status').textContent = '在大厅等待，或向其他玩家发起挑战';
     setTimeout(poll, 900);
     return;
   }
@@ -331,7 +343,6 @@ async function poll() {
       $('status').textContent = st.turn ? `第 ${st.turn} 回合 · 等待双方出招…` : '对战准备中…';
     }
   }
-  // 伤害飘字（独立于签名变化，逐条播放）
   while (lastDamageCount < st.damages.length) {
     const dm = st.damages[lastDamageCount++];
     showDamage(dm.side, dm.amount);
