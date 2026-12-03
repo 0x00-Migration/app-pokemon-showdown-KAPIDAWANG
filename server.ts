@@ -15,7 +15,34 @@ const candidates = [
 const simPath = candidates.find(p => { try { return !!require.resolve(p); } catch { return false; } });
 if (!simPath) throw new Error('找不到对战引擎，请确认 upstream/dist 或 public/upstream/dist 存在');
 const SIM = require(simPath);
-const { BattleStream, getPlayerStreams } = SIM;
+const { BattleStream, getPlayerStreams, Teams } = SIM;
+
+// 玩家在选人界面挑的角色 = 进入对战时首发的宝可梦
+// 每个角色一套 gen9 可用配置；等级统一 100，血量由种族值决定，天然不同
+const HERO_SETS: Record<string, any> = {
+    pikachu: { species: 'Pikachu', ability: 'Lightning Rod', item: 'Light Ball', moves: ['Thunderbolt', 'Volt Tackle', 'Quick Attack', 'Iron Tail'], teraType: 'Electric' },
+    charizard: { species: 'Charizard', ability: 'Blaze', item: 'Heavy-Duty Boots', moves: ['Flamethrower', 'Air Slash', 'Dragon Pulse', 'Roost'], teraType: 'Fire' },
+    blastoise: { species: 'Blastoise', ability: 'Torrent', item: 'Leftovers', moves: ['Hydro Pump', 'Ice Beam', 'Dark Pulse', 'Rapid Spin'], teraType: 'Water' },
+    venusaur: { species: 'Venusaur', ability: 'Overgrow', item: 'Big Root', moves: ['Solar Beam', 'Sludge Bomb', 'Sleep Powder', 'Giga Drain'], teraType: 'Grass' },
+    eevee: { species: 'Eevee', ability: 'Adaptability', item: 'Eviolite', moves: ['Double-Edge', 'Quick Attack', 'Bite', 'Sand Attack'], teraType: 'Normal' },
+    snorlax: { species: 'Snorlax', ability: 'Thick Fat', item: 'Leftovers', moves: ['Body Slam', 'Crunch', 'Earthquake', 'Rest'], teraType: 'Normal' },
+    mewtwo: { species: 'Mewtwo', ability: 'Pressure', item: 'Life Orb', moves: ['Psystrike', 'Ice Beam', 'Shadow Ball', 'Recover'], teraType: 'Psychic' },
+    lucario: { species: 'Lucario', ability: 'Inner Focus', item: 'Life Orb', moves: ['Aura Sphere', 'Flash Cannon', 'Extreme Speed', 'Swords Dance'], teraType: 'Fighting' },
+    garchomp: { species: 'Garchomp', ability: 'Rough Skin', item: 'Leftovers', moves: ['Earthquake', 'Dragon Claw', 'Fire Fang', 'Swords Dance'], teraType: 'Ground' },
+    greninja: { species: 'Greninja', ability: 'Protean', item: 'Leftovers', moves: ['Hydro Pump', 'Dark Pulse', 'Ice Beam', 'U-turn'], teraType: 'Water' },
+    mimikyu: { species: 'Mimikyu', ability: 'Disguise', item: 'Leftovers', moves: ['Shadow Claw', 'Play Rough', 'Shadow Sneak', 'Swords Dance'], teraType: 'Ghost' },
+    corviknight: { species: 'Corviknight', ability: 'Pressure', item: 'Leftovers', moves: ['Brave Bird', 'Iron Head', 'Roost', 'Defog'], teraType: 'Flying' },
+};
+
+function buildTeam(avatar: string): string {
+    const team = Teams.generate('gen9randombattle');
+    const hero = HERO_SETS[avatar] || HERO_SETS.pikachu;
+    team[0] = {
+        name: hero.species, species: hero.species, gender: 'M', level: 100,
+        moves: hero.moves, ability: hero.ability, item: hero.item, teraType: hero.teraType,
+    };
+    return Teams.pack(team);
+}
 const WEB_DIR = existsSync(path.join(DIR, 'index.html')) ? DIR : path.join(DIR, '..', 'web');
 const SPRITE_DIR = [path.join(DIR, 'public', 'sprites'), path.join(WEB_DIR, 'sprites')].find(existsSync)
     || path.join(WEB_DIR, 'sprites');
@@ -55,10 +82,11 @@ class Game {
         p1.game = this; p2.game = this;
         this.stream = new BattleStream({ keepAlive: true });
         this.side = getPlayerStreams(this.stream);
+        // customgame 允许指定队伍；每人第一只就是自己选的角色
         void this.stream.write(
-            '>start {"formatid":"gen9randombattle"}\n' +
-            '>player p1 {"name":' + JSON.stringify(p1.name) + '}\n' +
-            '>player p2 {"name":' + JSON.stringify(p2.name) + '}\n'
+            '>start {"formatid":"gen9customgame"}\n' +
+            '>player p1 ' + JSON.stringify({ name: p1.name, team: buildTeam(p1.avatar) }) + '\n' +
+            '>player p2 ' + JSON.stringify({ name: p2.name, team: buildTeam(p2.avatar) }) + '\n'
         );
         this.listen(this.side.p1, p1);
         this.listen(this.side.p2, p2);
@@ -68,7 +96,18 @@ class Game {
         for await (const chunk of s) {
             for (const line of chunk.split('\n')) {
                 if (line.startsWith('|request|')) {
-                    if (p) { try { p.request = JSON.parse(line.slice(9)); } catch { } }
+                    if (p) {
+                        try {
+                            const req = JSON.parse(line.slice(9));
+                            if (req.teamPreview) {
+                                // 队伍预览阶段自动选第一位（即玩家选的角色）上场
+                                p.request = null;
+                                this.side[p.slot].write('team 1');
+                            } else {
+                                p.request = req;
+                            }
+                        } catch { }
+                    }
                 } else if (line && p) {
                     p.logs.push(line);
                 }
@@ -129,10 +168,16 @@ const server = http.createServer(async (req, res) => {
         // ---- 进入大厅：选好名字和角色后登记 ----
         if (u.pathname === '/api/join' && req.method === 'POST') {
             const b = await body(req);
+            const name = String(b.name || '训练家').trim().slice(0, 20);
+            // 两个玩家不能取同样的名字（忽略大小写）
+            const replace = String(b.replace || '');
+            const dup = [...players.values()].some(p =>
+                p.id !== replace && p.name.trim().toLowerCase() === name.toLowerCase()
+            );
+            if (dup) { json({ error: '这个名字已被其他玩家使用，请换一个名字' }); return; }
             const id = Math.random().toString(36).slice(2);
             const avatar = /^[a-z0-9-]+$/.test(String(b.avatar || '')) ? String(b.avatar) : 'pikachu';
             // 替换旧身份：刷新/复制标签页时不留下幽灵玩家
-            const replace = String(b.replace || '');
             if (replace) {
                 const old = players.get(replace);
                 if (old) {
@@ -142,7 +187,7 @@ const server = http.createServer(async (req, res) => {
                 }
             }
             const p: P = {
-                id, name: String(b.name || '训练家').slice(0, 20), avatar,
+                id, name, avatar,
                 slot: 'p1', logs: [], request: null,
             };
             players.set(id, p);
@@ -227,7 +272,8 @@ const server = http.createServer(async (req, res) => {
             if (!p) { json({ error: '未找到玩家，请刷新重新进入大厅' }); return; }
             const foe = p.game ? (p.game.p1 === p ? p.game.p2 : p.game.p1) : null;
             json({
-                name: p.name, avatar: p.avatar, slot: p.slot, matched: !!p.game,
+                name: p.name, avatar: p.avatar, slot: p.slot, foeName: foe ? foe.name : null,
+                matched: !!p.game,
                 challengeFrom: p.challengeFrom ? (() => {
                     const f = players.get(p.challengeFrom!);
                     return f ? { id: f.id, name: f.name, avatar: f.avatar } : null;

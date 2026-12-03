@@ -75,12 +75,14 @@ async function enterLobby(name, avatar, replace) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, avatar, replace }),
   }).then(x => x.json());
+  if (r.error) { alert(r.error); return false; }
   myId = r.playerId;
   saveIdentity(name, avatar, r.playerId);
   lastSig = ''; lastDamageCount = 0; lastLobbySig = '';
   $('hall-who').textContent = `${name}（${(ROSTER.find(m => m.id === avatar) || {}).name || avatar}）`;
   showPanel('hall');
   poll();
+  return true;
 }
 
 $('join').onclick = async () => {
@@ -281,6 +283,10 @@ async function poll() {
   const r = await fetch('/api/state?player=' + encodeURIComponent(pid())).then(x => x.json());
   if (r.error) { returnToLobby('服务器已重启，请重新进入大厅'); return; }
 
+  if (panels.hall.style.display !== 'none') {
+    $('hall-versus').textContent = r.foeName ? `对手：${r.foeName}` : '';
+  }
+
   $('challenge-box').style.display = r.challengeFrom ? 'block' : 'none';
   if (r.challengeFrom) {
     $('challenge-text').textContent = `${r.challengeFrom.name} 向你发起对战挑战！`;
@@ -306,8 +312,8 @@ async function poll() {
   ]);
   if (sig !== lastSig) {
     lastSig = sig;
-    $('who').textContent = r.name;
-    $('foe-trainer').textContent = r.foe ? r.foe.name : '等待对手…';
+    $('who').textContent = `${r.name}（${(ROSTER.find(m => m.id === r.avatar) || {}).name || ''}）`;
+    $('foe-trainer').textContent = r.foe ? `${r.foe.name}（${(ROSTER.find(m => m.id === r.foe.avatar) || {}).name || ''}）` : '等待对手…';
     setSprite('me-sprite', r.avatar || chosen);
     setSprite('foe-sprite', r.foe ? r.foe.avatar : '');
     renderPoke('me', st.me);
