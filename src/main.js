@@ -59,7 +59,33 @@ function moveDetailHtml(en) {
     ].filter(Boolean).join(' · ');
     html += `<span class="mv-stats">${escapeHtml(stats)}</span>`;
   }
+  html += `<span class="mv-cost">耗蓝 ${mpCost(en)}</span>`;
   return html;
+}
+
+// ---- 蓝条（MP）系统 ----
+// 技能消耗蓝条而非血条；反伤类招式的代价也转为扣蓝，血条只受对手攻击影响。
+const MP_MAX = 20;
+let mp = { me: MP_MAX, foe: MP_MAX };
+let lastMoveCount = 0, lastTurnForMp = null;
+function mpCost(name) {
+  const info = infoByKey[toKey(name)];
+  if (!info) return 2;
+  if (info.c === '变化') return 2;
+  const p = info.p || 0;
+  if (p >= 100) return 5;
+  if (p >= 70) return 4;
+  if (p >= 40) return 3;
+  return 2;
+}
+function renderMp(prefix, v) {
+  const fill = $(prefix + '-mpfill');
+  if (fill) {
+    fill.style.width = Math.max(0, Math.min(100, v / MP_MAX * 100)) + '%';
+    fill.className = 'mpfill' + (v <= 0 ? ' empty' : '');
+  }
+  const el = $(prefix + '-mp');
+  if (el) el.textContent = `MP ${v}/${MP_MAX}`;
 }
 
 // ---- 选角色界面（只在 setup 阶段可选） ----
@@ -201,7 +227,7 @@ function parseState(logs, slot, myName) {
   const st = {
     me: { name: '—', hp: 0, max: 0 },
     foe: { name: '—', hp: 0, max: 0 },
-    turn: null, winner: null, fainted: null, lines: [], damages: [],
+    turn: null, winner: null, fainted: null, lines: [], damages: [], mpEvents: [],
   };
   for (const line of logs) {
     const p = line.split('|');
@@ -225,7 +251,9 @@ function parseState(logs, slot, myName) {
     } else if (p[1] === 'turn') {
       st.turn = p[2];
     }
-    if (p[1] === '-damage' || p[1] === '-heal' || p[1] === 'sethp') {
+    // 反伤/漂移伤害由蓝条承担，不扣血条
+    const isRecoil = /\[from\] (Recoil|Life Orb|Crash Damage)/.test(line);
+    if ((p[1] === '-damage' || p[1] === '-heal' || p[1] === 'sethp') && !isRecoil) {
       const w = (p[2] || '').split(':')[0];
       const hp = parseHp(p[3] || '');
       if (/^p[12]/.test(w) && hp) {
@@ -236,6 +264,16 @@ function parseState(logs, slot, myName) {
           st.damages.push({ side: w.slice(0, 2) === slot ? 'me' : 'foe', amount: diff });
         }
       }
+    }
+    // 记录每个 move 用于扣蓝；反伤类代价也转成扣蓝事件
+    if (p[1] === 'move') {
+      const who = (p[2] || '').split(':')[0];
+      st.mpEvents.push({ side: /^p[12]/.test(who) ? (who.slice(0,2) === slot ? 'me' : 'foe') : null, move: p[3] || '' });
+    }
+    if (isRecoil) {
+      const w = (p[2] || '').split(':')[0];
+      const side = /^p[12]/.test(w) ? (w.slice(0, 2) === slot ? 'me' : 'foe') : null;
+      if (side) st.mpEvents.push({ side, recoil: true });
     }
     if (/^(move|-damage|-heal|switch|turn|win|faint|cant|crit|effect|weather|message)$/.test(p[1])) {
       st.lines.push(p.slice(1).join('|'));
@@ -281,11 +319,14 @@ function renderLog(lines) {
     if (p[0] === 'move') {
       const raw = p[2] || '';
       text = `${cnSpecies(p[1] || '')} 使用了 ${cnMove(raw)}！`;
-      const d = cnDesc(raw);
+      const d = detailByKey[toKey(raw)] || cnDesc(raw);
       if (d) text += `（${d}）`;
       cls = 'hl';
     } else if (p[0] === '-damage') {
-      text = `${cnSpecies(p[1] || '')} 受到了伤害`; cls = 'dmg';
+      text = /\[from\] (Recoil|Life Orb|Crash Damage)/.test(l)
+        ? `${cnSpecies(p[1] || '')} 的蓝条因反伤减少`
+        : `${cnSpecies(p[1] || '')} 受到了伤害`;
+      cls = 'dmg';
     } else if (p[0] === 'faint') {
       text = `${cnSpecies(p[1] || '')} 倒下了！`; cls = 'dmg';
     } else if (p[0] === 'turn') {
@@ -304,11 +345,11 @@ function renderLog(lines) {
   log.scrollTop = log.scrollHeight;
 }
 
-let lastSig = '', lastDamageCount = 0;
+let lastSig = '', lastDamageCount = 0, lastMatchKey = null;
 
 function returnToLobby(msg) {
   myId = null; clearIdentity();
-  lastSig = ''; lastDamageCount = 0; lastLobbySig = '';
+  lastSig = ''; lastDamageCount = 0; lastLobbySig = ''; lastMatchKey = null;
   showPanel('setup');
   $('name').value = '';
   alert(msg || '请重新进入大厅');
@@ -330,6 +371,11 @@ async function poll() {
   }
   $('challenge-sent').style.display = r.challengeTo ? 'block' : 'none';
   if (r.challengeTo) $('challenge-sent').textContent = `已向 ${r.challengeTo.name} 发起挑战，等待对方接受…`;
+  // 每次进入/刷新对战，蓝条重置
+  if (r.matched && lastMatchKey !== r.name + '|' + (r.foe && r.foe.name)) {
+    lastMatchKey = r.name + '|' + (r.foe && r.foe.name);
+    mp = { me: MP_MAX, foe: MP_MAX }; lastMoveCount = 0;
+  }
 
   if (r.matched) {
     showPanel('battle');
@@ -344,14 +390,24 @@ async function poll() {
   const reqSig = r.request ? JSON.stringify(r.request) : '';
   const sig = JSON.stringify([
     r.name, r.avatar, r.foe && r.foe.name, r.foe && r.foe.avatar,
-    st.turn, st.winner, st.fainted, st.me, st.foe, st.lines.length, reqSig,
+    st.turn, st.winner, st.fainted, st.me, st.foe, st.lines.length, reqSig, st.mpEvents.length,
   ]);
   if (sig !== lastSig) {
     lastSig = sig;
-    $('who').textContent = `${r.name}（${(ROSTER.find(m => m.id === r.avatar) || {}).name || ''}）`;
-    $('foe-trainer').textContent = r.foe ? `${r.foe.name}（${(ROSTER.find(m => m.id === r.foe.avatar) || {}).name || ''}）` : '等待对手…';
+    $('who').textContent = `我：${r.name}（${(ROSTER.find(m => m.id === r.avatar) || {}).name || ''}）`;
+    $('foe-trainer').textContent = r.foe ? `对手：${r.foe.name}（${(ROSTER.find(m => m.id === r.foe.avatar) || {}).name || ''}）` : '等待对手…';
     setSprite('me-sprite', r.avatar || chosen);
     setSprite('foe-sprite', r.foe ? r.foe.avatar : '');
+    // 按日志顺序逐个扣蓝：每次出招扣对应蓝耗，反伤/道具代价也只扣蓝
+    while (lastMoveCount < st.mpEvents.length) {
+      const ev = st.mpEvents[lastMoveCount++];
+      if (!ev || !ev.side) continue;
+      const cost = ev.recoil ? 2 : mpCost(ev.move);
+      mp[ev.side] = Math.max(0, mp[ev.side] - cost);
+    }
+    if (st.mpEvents.length < lastMoveCount) lastMoveCount = st.mpEvents.length;
+    renderMp('me', mp.me);
+    renderMp('foe', mp.foe);
     renderPoke('me', st.me);
     renderPoke('foe', st.foe);
     $('turn').textContent = st.turn ? '回合 ' + st.turn : '准备中…';
@@ -364,7 +420,8 @@ async function poll() {
     acts.innerHTML = '';
     const q = r.request;
     if (q && q.type === 'move') {
-      $('status').textContent = st.turn ? `第 ${st.turn} 回合 · 选择招式！` : '等待对手…';
+      const first = r.slot === 'p1' ? '（挑战方 · 先手）' : '（被挑战方 · 后手）';
+    $('status').textContent = (st.turn ? `第 ${st.turn} 回合 · 选择招式！` : '等待对手…') + first + ` · 我方蓝条 ${mp.me}/${MP_MAX}`;
       for (const m of q.moves) {
         const zh = cnMove(m.name);
         const b = document.createElement('button');
