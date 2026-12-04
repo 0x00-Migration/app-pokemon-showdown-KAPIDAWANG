@@ -55,11 +55,18 @@ type P = {
     id: string; name: string; avatar: string; slot: 'p1' | 'p2';
     logs: string[]; request: any; game?: Game;
     challengeTo?: string | null; challengeFrom?: string | null;
+    // 本回合已出的招式（服务端记录，双方都能看到对方的）
+    pendingMove?: string | null;
+    timer?: ReturnType<typeof setTimeout> | null;
+    timerAt?: number | null;
 };
 
 const players = new Map<string, P>();
 const lobbyChat: { name: string; avatar: string; text: string; t: number }[] = [];
 const MAX_CHAT = 100;
+
+// 30 秒内不选择 = 放弃出招，自动使用引擎默认招式
+const CHOICE_TIMEOUT_MS = 30_000;
 
 // 把引擎给的 |request| 精简成前端能用的按钮列表
 function summarize(r: any) {
@@ -109,16 +116,64 @@ class Game {
                                 this.side[p.slot].write('team 1');
                             } else {
                                 p.request = req;
+                                // 每次轮到出招，启动 30 秒倒计时
+                                this.armTimer(p);
                             }
                         } catch { }
                     }
-                } else if (line && p) {
-                    p.logs.push(line);
+                } else if (line) {
+                    // 新回合开始：清掉上一回合双方"已出招"标记
+                    if (line.startsWith('|turn|')) {
+                        this.p1.pendingMove = null;
+                        this.p2.pendingMove = null;
+                    }
+                    if (p) {
+                        p.logs.push(line);
+                        // |move| 行：记录该玩家本回合已出的招式，让对手也能看到
+                        if (line.startsWith('|move|')) {
+                            const parts = line.split('|');
+                            const who = (parts[2] || '').split(':')[0].slice(0, 2);
+                            const move = parts[3] || '';
+                            if (who === 'p1' || who === 'p2') {
+                                const owner = who === 'p1' ? this.p1 : this.p2;
+                                owner.pendingMove = move;
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+    // 30 秒未出招 → 自动放弃，引擎按默认招式继续
+    armTimer(p: P) {
+        this.clearTimer(p);
+        p.timerAt = Date.now() + CHOICE_TIMEOUT_MS;
+        p.timer = setTimeout(() => {
+            p.timer = null; p.timerAt = null;
+            if (p.game === this && p.request && !this.ended) {
+                p.logs.push('|message|' + p.name + ' 超时未选择，视为放弃选择，系统自动出招！');
+                this.side[p.slot].write('default');
+                p.request = null;
+            }
+        }, CHOICE_TIMEOUT_MS);
+    }
+    clearTimer(p: P) {
+        if (p.timer) { clearTimeout(p.timer); p.timer = null; }
+        p.timerAt = null;
+    }
+    get ended(): boolean {
+        return this.p1.logs.some(l => l.startsWith('|win|') || l.startsWith('|tie|'));
+    }
     choose(p: P, choice: string) {
+        this.clearTimer(p);
+        // 记录玩家实际选的招式编号对应的招式名
+        const req = p.request;
+        if (req && choice.startsWith('move ')) {
+            const idx = parseInt(choice.slice(5), 10) - 1;
+            const rawMoves = (req.active && req.active[0] && req.active[0].moves) || req.moves;
+            const m = rawMoves && rawMoves[idx];
+            if (m) p.pendingMove = m.move || m.name;
+        }
         this.side[p.slot].write(choice);
         p.request = null;
     }
@@ -261,6 +316,7 @@ const server = http.createServer(async (req, res) => {
             const b = await body(req);
             const p = players.get(String(b.player || ''));
             if (p) {
+                if (p.game) p.game.clearTimer(p);
                 // 清理挑战关系
                 if (p.challengeTo) { const f = players.get(p.challengeTo); if (f) f.challengeFrom = null; }
                 if (p.challengeFrom) { const f = players.get(p.challengeFrom); if (f) f.challengeTo = null; }
@@ -278,6 +334,11 @@ const server = http.createServer(async (req, res) => {
             json({
                 name: p.name, avatar: p.avatar, slot: p.slot, foeName: foe ? foe.name : null,
                 matched: !!p.game,
+                // 双方本回合已出的招式（对手出招实时可见）
+                myMove: p.pendingMove || null,
+                foeMove: foe ? (foe.pendingMove || null) : null,
+                // 30 秒出招倒计时截止时间戳（毫秒），前端据此显示剩余秒数
+                timerAt: p.timerAt || null,
                 challengeFrom: p.challengeFrom ? (() => {
                     const f = players.get(p.challengeFrom!);
                     return f ? { id: f.id, name: f.name, avatar: f.avatar } : null;

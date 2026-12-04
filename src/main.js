@@ -337,6 +337,8 @@ function renderLog(lines) {
       text = `${cnSpecies((p[2] || '').split(',')[0])} 上场了！`;
     } else if (p[0] === 'cant') {
       text = `${cnSpecies(p[1] || '')} 无法行动`; cls = 'dmg';
+    } else if (p[0] === 'message') {
+      text = '⏰ ' + (p[1] || ''); cls = 'turn';
     } else {
       text = l.replace(/\|/g, ' ');
     }
@@ -384,6 +386,24 @@ async function poll() {
     pollLobby();
     setTimeout(poll, 900);
     return;
+  }
+
+  // 对手本回合已出的招式：双方实时可见（服务端记录）
+  const banner = $('foe-move-banner');
+  if (r.foeMove) {
+    banner.style.display = 'block';
+    banner.textContent = `⚡ 对手 ${r.foeName || ''} 本回合已出招：${cnMove(r.foeMove)}（${r.foeMove}）`;
+  } else {
+    banner.style.display = 'none';
+  }
+  // 30 秒出招倒计时
+  const cd = $('countdown');
+  if (r.timerAt && r.request) {
+    const left = Math.max(0, Math.ceil((r.timerAt - Date.now()) / 1000));
+    cd.style.display = 'block';
+    cd.textContent = `⏱ ${left} 秒内请选择招式，超时视为放弃出招（系统自动出招）`;
+  } else {
+    cd.style.display = 'none';
   }
 
   const st = parseState(r.logs, r.slot || 'p1', r.name);

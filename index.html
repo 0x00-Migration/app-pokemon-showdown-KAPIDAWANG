@@ -135,7 +135,7 @@ footer{text-align:center;color:#fff9;font-size:12px;margin-top:18px}
   <h2>🎮 选择你的训练家与伙伴</h2>
   <p class="lobby-title">输入名字，挑一只宝可梦作为你的出战伙伴！</p>
   <div class="row">
-    <input type="text" id="name" value="小智" maxlength="20" placeholder="训练家名字">
+    <input type="text" id="name" value="" maxlength="20" placeholder="训练家名字">
     <button class="btn blue" id="join">进入大厅 ⚔</button>
   </div>
   <div class="roster" id="roster"></div>
@@ -205,6 +205,8 @@ footer{text-align:center;color:#fff9;font-size:12px;margin-top:18px}
     </div>
   </div>
   <div class="moves-hint" id="status">选择招式！</div>
+  <div id="countdown" style="display:none;text-align:center;font-size:13px;font-weight:bold;color:#c41717;margin:2px 0"></div>
+  <div id="foe-move-banner" style="display:none;text-align:center;font-size:14px;font-weight:bold;color:#12357f;background:#e3f0ff;border:2px solid #4a90e2;border-radius:10px;padding:6px 10px;margin:6px 0"></div>
   <div class="moves" id="actions"></div>
   <h2 style="margin:16px 0 8px;font-size:15px">📜 战斗记录</h2>
   <div class="log" id="log"></div>
