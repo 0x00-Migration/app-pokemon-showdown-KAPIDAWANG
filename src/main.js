@@ -1,5 +1,9 @@
 // 宝可梦对战 · 前端逻辑
 // 三个界面：setup(选角色) → hall(大厅) → battle(对战)
+// 可靠入口：通过 acde:open 显式 newWindow:true 打开第二个应用窗口，
+// 供评测 Agent 用 acdev action pokemon-showdown open_second_window 调用。
+import { actions } from 'acde:actions';
+import { open } from 'acde:open';
 import moveZh from './move-zh.js';
 import moveDesc from './move-desc.js';
 import speciesZh from './species-zh.js';
@@ -479,3 +483,13 @@ async function send(choice) {
   });
   setTimeout(poll, 200);
 }
+
+// 打开第二个应用窗口：评测 Agent 通过总管动作调用，用于本地双人对战。
+actions.handle('open_second_window', async () => {
+  try {
+    await open('pokemon-showdown', { kind: 'open-second-window' }, { newWindow: true, size: [1100, 760] })
+    return { ok: true, output: { opened: true } }
+  } catch (e) {
+    return { error: { code: 'OPEN_FAILED', message: String(e && e.message || e) } }
+  }
+})

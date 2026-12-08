@@ -4,9 +4,9 @@
   // acde:* modules (import { fs } from 'acde:fs'), granted by capabilities. For editor types write
   // /// <reference types="@acde/api/app" /> (the app modules; shell modules are only for desktops and their own apps).
   "type": "app",
-  "id": "my-app",
-  "label": "My App",
-  // icon: a freedesktop icon name (application-x-executable, accessories-calculator �? or an .svg / .png in the project (like "icon.svg"),
+  "id": "pokemon-showdown",
+  "label": "宝可梦对战 · Pokémon Battle",
+  // icon: a freedesktop icon name (application-x-executable, accessories-calculator ‐ or an .svg / .png in the project (like "icon.svg"),
   // copied into the package at build time.
   "icon": "application-x-executable",
   "entry": "index.html",
@@ -19,14 +19,29 @@
   // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
   // "fs": { "roots": ["documents"] }
   // (desktop, documents, downloads, music, pictures, videos).
-  "capabilities": {},
+  // "open": true grants acde:open, used to launch a second app window
+  // (see openSecondWindow() in src/main.js) for local two-player battles.
+  "capabilities": {
+    "open": true
+  },
   // optional: capabilities the app can run without; they are not imported statically but taken with
   // await import('acde:<name>'), which rejects where the platform lacks them.
   "optional": [],
   // services: desktop services the app uses (import 'acde:<name>'); not the name of a system module.
   "services": [],
-  // requests: the private requests the app accepts (another app calls open('my-app', { kind: '<name>' }));
+  // requests: the private requests the app accepts (another app calls open('pokemon-showdown', { kind: '<name>' }));
   // schemes: the URL schemes whose links it opens (lower case, without the colon).
-  "requests": [],
+  // actions: an agent-facing, reliable entry to open a second app window for
+  // local two-player battles (does not depend on clicking the launcher twice).
+  "actions": [
+    {
+      "name": "open_second_window",
+      "description": "打开第二个应用窗口，用于本地双人对战（核心功能 1-4 的前提）。无参数。",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" } } },
+      "annotations": { "destructive": false }
+    }
+  ],
+  "requests": ["open-second-window"],
   "schemes": []
 }
