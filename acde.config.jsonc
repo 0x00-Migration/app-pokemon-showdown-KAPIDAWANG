@@ -10,7 +10,9 @@
   // copied into the package at build time.
   "icon": "application-x-executable",
   "entry": "index.html",
-    "multiple": true,
+  // 统一窗口尺寸：首个窗口与第二个窗口均以该尺寸启动，保证两个窗口一样大。
+  "size": [1100, 760],
+  "multiple": true,
   "backend": {
     "entry": "server.ts",
     "port": 8000
@@ -31,15 +33,79 @@
   "services": [],
   // requests: the private requests the app accepts (another app calls open('pokemon-showdown', { kind: '<name>' }));
   // schemes: the URL schemes whose links it opens (lower case, without the colon).
-  // actions: an agent-facing, reliable entry to open a second app window for
-  // local two-player battles (does not depend on clicking the launcher twice).
+  // actions: 总管（Agent）可靠调用入口。第三方应用运行在独立进程，总管屏幕工具
+  // 未必能操作其控件，因此核心功能 1–4 全部通过这里的动作暴露给总管验证。
+  // 每个动作均由 src/main.js 的 safeHandle() 注册 actions.handle() 实现。
   "actions": [
     {
       "name": "open_second_window",
-      "description": "打开第二个应用窗口，用于本地双人对战（核心功能 1-4 的前提）。无参数。",
+      "description": "打开第二个应用窗口，用于本地双人对战（核心功能 1-4 的前提）。无参数；返回 {ok:true, output:{opened:true}}。",
       "inputSchema": { "type": "object", "properties": {} },
-      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" } } },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "opened": { "type": "boolean" } } } } },
       "annotations": { "destructive": false }
+    },
+    {
+      "name": "join_as",
+      "description": "核心功能1：让当前窗口以指定训练家名字和角色加入对战大厅。参数 name（1-20 字）、avatar（角色 id，必须为名单内 id，如 pikachu/charizard/blastoise）。返回玩家 id 与名字。",
+      "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 20 }, "avatar": { "type": "string", "enum": ["pikachu", "charizard", "blastoise", "venusaur", "eevee", "snorlax", "mewtwo", "lucario", "garchomp", "greninja", "mimikyu", "corviknight"] } }, "required": ["name", "avatar"] },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "playerId": { "type": "string" }, "name": { "type": "string" } } } } },
+      "annotations": { "destructive": false }
+    },
+    {
+      "name": "get_lobby",
+      "description": "核心功能1/2/4：只读获取当前大厅的在线玩家列表与聊天消息。无参数；需先加入大厅。返回 players 与 chat 数组。",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "players": { "type": "array", "items": { "type": "object" } }, "chat": { "type": "array", "items": { "type": "object" } } } } } },
+      "annotations": { "readOnly": true, "destructive": false }
+    },
+    {
+      "name": "send_challenge",
+      "description": "核心功能2：当前窗口向大厅中另一名玩家发起对战挑战。参数 to（目标玩家名或 id，不区分大小写）。返回目标 id 与名字。",
+      "inputSchema": { "type": "object", "properties": { "to": { "type": "string", "minLength": 1 } }, "required": ["to"] },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "targetId": { "type": "string" }, "name": { "type": "string" } } } } },
+      "annotations": { "destructive": false }
+    },
+    {
+      "name": "accept_challenge",
+      "description": "核心功能2：当前窗口接受收到的对战挑战并进入对战。无参数；没有待接受挑战时返回错误。返回 {accepted:true}。",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "accepted": { "type": "boolean" } } } } },
+      "annotations": { "destructive": false }
+    },
+    {
+      "name": "reject_challenge",
+      "description": "核心功能2：当前窗口拒绝收到的对战挑战。无参数。返回 {rejected:true}。",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "rejected": { "type": "boolean" } } } } },
+      "annotations": { "destructive": false }
+    },
+    {
+      "name": "get_battle_state",
+      "description": "核心功能3：只读获取当前对战状态，包括是否匹配、回合数、可用招式、日志与双方宝可梦信息。无参数。",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "matched": { "type": "boolean" }, "turn": {}, "foeMove": { "type": "string" }, "moves": { "type": "array", "items": { "type": "object" } }, "logs": { "type": "array", "items": { "type": "string" } }, "me": { "type": "object" }, "foe": { "type": "object" } } } } },
+      "annotations": { "readOnly": true, "destructive": false }
+    },
+    {
+      "name": "choose_move",
+      "description": "核心功能3：在当前回合选择招式出招。参数 move（招式序号 1-4 或招式英文名，如 Thunderbolt），不可选择被禁用的招式。返回实际提交的 choice 与招式名。",
+      "inputSchema": { "type": "object", "properties": { "move": { "type": "string", "minLength": 1 } }, "required": ["move"] },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "choice": { "type": "string" }, "name": { "type": "string" } } } } },
+      "annotations": { "destructive": false }
+    },
+    {
+      "name": "send_chat",
+      "description": "核心功能4：在大厅聊天室发送一条消息。参数 text（1-200 字）。返回 {sent:true}，双方窗口都能看到。",
+      "inputSchema": { "type": "object", "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 200 } }, "required": ["text"] },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "sent": { "type": "boolean" } } } } },
+      "annotations": { "destructive": false }
+    },
+    {
+      "name": "leave_lobby",
+      "description": "退出大厅/对战并回到选角界面（可选清理动作）。无参数。返回 {left:true}。",
+      "inputSchema": { "type": "object", "properties": {} },
+      "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "output": { "type": "object", "properties": { "left": { "type": "boolean" } } } } },
+      "annotations": { "destructive": true }
     }
   ],
   "requests": ["open-second-window"],
